@@ -10,6 +10,7 @@
     "allowJs": true,
     "strict": true,
     "moduleResolution": "bundler",
+    "paths": { "obsidian": ["./node_modules/obsidian"] },
     "importHelpers": true,
     "isolatedModules": true,
     "lib": [

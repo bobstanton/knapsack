@@ -4,7 +4,7 @@ import { EditorView, ViewPlugin, type Decoration, type DecorationSet, type ViewU
 import type { App } from "obsidian";
 import { CHOICE_KIND, EXISTING_FILE, FIELD_KINDS } from "./settings";
 import { BLOCK_OPEN, FENCE, TEMPLATE_PATH, sortedUnique, tokenMark } from "./shared";
-import { getVaultQueryAPI, type SqlCompletionItem, type SqlSyntax } from "vaultquery/api";
+import { getVaultQueryAPI, type SqlCompletionItem, type SqlHighlightKind } from "vaultquery/api";
 
 interface BlockLines {
   first: number;
@@ -76,19 +76,6 @@ function sqlRange(doc: Text, block: BlockLines): Range | null {
   return null;
 }
 
-const SQL_TOKEN = /'(?:[^']|'')*'|[A-Za-z_]\w*|\d+(?:\.\d+)?/g;
-
-function colorSql(text: string, from: number, syntax: SqlSyntax | undefined, builder: RangeSetBuilder<Decoration>): void {
-  for (const found of text.matchAll(SQL_TOKEN)) {
-    const word = found[0].toLowerCase();
-    const called = /^\s*\(/.test(text.slice(found.index + word.length));
-    const token = word.startsWith("'") ? "string" : /^\d/.test(word) ? "number"
-      : called && syntax?.functions.has(word) ? "variable-2" : syntax?.keywords.has(word) ? "keyword" : undefined;
-
-    if (token) builder.add(from + found.index, from + found.index + word.length, tokenMark(token));
-  }
-}
-
 function colorLine(text: string, from: number, builder: RangeSetBuilder<Decoration>, nameOnly = false): void {
   const line = BLOCK_LINE.exec(text);
   const at = line?.indices?.groups;
@@ -108,9 +95,20 @@ function colorLine(text: string, from: number, builder: RangeSetBuilder<Decorati
   } else if (token) builder.add(start, end, tokenMark(token));
 }
 
+const SQL_MARKS: Record<SqlHighlightKind, Decoration> = {
+  comment: tokenMark("comment"),
+  string: tokenMark("string"),
+  number: tokenMark("number"),
+  keyword: tokenMark("keyword"),
+  operator: tokenMark("operator"),
+  function: tokenMark("variable-2"),
+  type: tokenMark("keyword"),
+  name: tokenMark("property"),
+};
+
 const coloring = (app: App): Extension => EditorView.decorations.compute([blocks], (state): DecorationSet => {
   const builder = new RangeSetBuilder<Decoration>();
-  const syntax = getVaultQueryAPI(app)?.sqlSyntax;
+  const api = getVaultQueryAPI(app);
 
   for (const block of state.field(blocks)) {
     const sql = sqlRange(state.doc, block);
@@ -122,7 +120,9 @@ const coloring = (app: App): Extension => EditorView.decorations.compute([blocks
       if (sqlFrom === null) colorLine(line.text, line.from, builder);
       else {
         if (sqlFrom > line.from) colorLine(line.text, line.from, builder, true);
-        colorSql(state.sliceDoc(sqlFrom, line.to), sqlFrom, syntax, builder);
+        if (api && sql && sqlFrom === sql.from) {
+          for (const { from, to, kind } of api.highlightSql(state.sliceDoc(sql.from, sql.to))) builder.add(sql.from + from, sql.from + to, SQL_MARKS[kind]);
+        }
       }
     }
   }
@@ -227,7 +227,7 @@ function sqlSource(app: App) {
     const range = sqlRangeAt(context.state, context.pos);
     const api = range && getVaultQueryAPI(app);
 
-    if (!range || !api || !("getSqlCompletions" in api)) return null;
+    if (!range || !api) return null;
     const found = await api.getSqlCompletions({
       sql: context.state.sliceDoc(range.from, range.to),
       cursor: context.pos - range.from,

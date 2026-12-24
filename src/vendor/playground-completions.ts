@@ -1,5 +1,5 @@
 // Copied from obsidianmd/knap@0160089, website/src/lib/playground-completions.ts. MIT License; see ./LICENSE.
-// Changed by scripts/update-knap-editor.mjs: the tokenizer import, and four lines Obsidian's review lint rejects.
+// Changed by scripts/update-knap-editor.mjs: the tokenizer import and lint fixes for Obsidian.
 import { tokenize } from 'knap';
 
 export interface FilterParameterSuggestion {
@@ -92,7 +92,7 @@ function resolve(path: string, scope: Scope): unknown[] {
   let values = scope.get(parts.shift()!) ?? [];
   for (const part of parts) {
     values = values.flatMap((value) => value !== null && typeof value === 'object' && Object.hasOwn(value, part)
-      ? [(value as Record<string, unknown>)[part]] : []);
+      ? [Reflect.get(value, part) as unknown] : []);
   }
   return values;
 }
@@ -198,7 +198,8 @@ function filterParameterCompletions(body: string, position: number, source: stri
   }
   const options = [...new Set(values)].map((value, index): TemplateSuggestion => {
     const quoted = value.startsWith('"');
-    const label = quoted ? JSON.parse(value) as string : value;
+    const parsed: unknown = quoted ? JSON.parse(value) : value;
+    const label = typeof parsed === 'string' ? parsed : value;
     let apply = value;
     if (openingQuote) {
       apply = label.replaceAll('\\', '\\\\').replaceAll(openingQuote, `\\${openingQuote}`).replaceAll('\n', '\\n').replaceAll('\r', '\\r');

@@ -16,7 +16,8 @@ const lintFixes = [
   [String.raw`([\w.\[\]]+)`, String.raw`([\w.[\]]+)`],
   [String.raw`/^[\w.$*+\/-]*/`, String.raw`/^[\w.$*+/-]*/`],
   ["Array.isArray(value) ? value : []);", "Array.isArray(value) ? value as unknown[] : []);"],
-  ["const label: string = quoted ? JSON.parse(value) : value;", "const label = quoted ? JSON.parse(value) as string : value;"],
+  ["(value as Record<string, unknown>)[part]", "Reflect.get(value, part) as unknown"],
+  ["const label: string = quoted ? JSON.parse(value) : value;", "const parsed: unknown = quoted ? JSON.parse(value) : value;\n    const label = typeof parsed === 'string' ? parsed : value;"],
 ];
 
 await fs.mkdir(vendor, { recursive: true });
@@ -33,7 +34,7 @@ for (const name of ["playground-completions.ts", "playground-pairs.ts"]) {
     source = source.replace(from, to);
   }
 
-  const changed = changes.length > 0 ? "Changed by scripts/update-knap-editor.mjs: the tokenizer import, and four lines Obsidian's review lint rejects." : "Unchanged.";
+  const changed = changes.length > 0 ? "Changed by scripts/update-knap-editor.mjs: the tokenizer import and lint fixes for Obsidian." : "Unchanged.";
 
   await fs.writeFile(join(vendor, name), `// Copied from ${label}, ${file}. ${license}\n// ${changed}\n${source}`);
 }
