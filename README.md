@@ -1,10 +1,10 @@
 # Knapsack
 
-Editor, tester and note creator for [Knap](https://knap.md/) templates.
+Preview [Knap](https://knap.md/) templates and create notes from forms or SQL queries.
 
-## Testing a template
+## Test a template
 
-Using a knap template, `Templates/Recipe.knap`:
+Save this template as `Templates/Recipe.knap`.
 
 ````markdown
 ---
@@ -26,7 +26,7 @@ Using a knap template, `Templates/Recipe.knap`:
 {{ instructions | list:numbered }}
 ````
 
-Add a `knapsack` block to a note with data for the fields in the knap template:
+Add a `knapsack` block to a note.
 
 ````markdown
 ```knapsack
@@ -49,22 +49,11 @@ data:
 ```
 ````
 
-| Setting        | Meaning                                                                                                                           |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `template`     | Vault path or `[[wikilink]]` of the template file                                                                                 |
-| `data`         | Variables for the template, or the path or `[[wikilink]]` of a note whose properties to use                                       |
-| `render`       | `true` shows the preview as formatted Markdown instead of its source. What is copied or made into a note is the source either way |
-| `preview`      | `false` hides the generated Markdown                                                                                              |
-| `fields`       | Inputs that turn the block into a form; see below                                                                                 |
-| `outputFolder` | Folder for created notes; made if missing. Setting it adds a **Create note** button, with or without `fields`                     |
-| `query`        | A VaultQuery SQL query; each row becomes a note. See [Notes from a query](#notes-from-a-query)                                    |
-| `existingFile` | With `query`: `skip` (default) leaves a note that already exists, `overwrite` replaces its content                                |
+![The right pane switches from the knapsack block to the recipe preview. The list:numbered filter numbers the instructions.](images/template.svg)
 
-Properties from `yaml_property` are written the way Obsidian writes them: text is quoted only where YAML needs it. The [Knap playground](https://knap.md/playground) quotes all text; the values are the same.
+## Create a note from a form
 
-### Creating a note
-
-Set a `outputFolder` and `fields` types. Each field becomes an input, and the result can be made into a note or copied. 
+Set `fields` for inputs and `data` for defaults. Knapsack names the note after `title` or `name`. If the file exists, Knapsack appends a number.
 
 ````markdown
 ```knapsack
@@ -82,23 +71,27 @@ fields:
 ```
 ````
 
-| Field type               | Input                                                       |
-| ------------------------ | ----------------------------------------------------------- |
-| `text`                   | One line of text                                            |
-| `number`                 | A number                                                    |
-| `checkbox`               | A toggle                                                    |
-| `date`                   | A date picker                                               |
-| `list`                   | One input per item. Select **Add item** for another.        |
-| `note`                   | A note, chosen from suggestions; the template gets its name |
-| `notes`                  | Several notes, separated by commas                          |
-| `json`                   | Text read as JSON, for a list of lists or named values      |
-| `[first, second, third]` | A dropdown of those choices                                 |
+![The author field suggests Eric Kim. The new Lemon bars note opens in the Recipes folder.](images/create-note.svg)
 
-Defaults can be provided in `data`. New notes are named after `title` or `name` field
+### Field types
 
-#### Suggestions from a property
+Append `*` to a field name to require a value, as in `title*: text`. Empty required fields prevent copying and note creation.
 
-A `text` or `list` field suggests values other note's property values. To take suggestions from a different property, name it after the type:
+| Field type               | Input                                     |
+| ------------------------ | ----------------------------------------- |
+| `text`                   | One line of text                          |
+| `number`                 | A number                                  |
+| `checkbox`               | A toggle                                  |
+| `date`                   | A date picker                             |
+| `list`                   | One input per item                        |
+| `note`                   | A note name                               |
+| `notes`                  | Comma-separated note names                |
+| `json`                   | JSON text for a table or named values     |
+| `[first, second, third]` | A dropdown with the first choice selected |
+
+### Field suggestions
+
+`text` and `list` suggest values from the property with the same name. Specify another property after the type. The `tags` field also suggests tags from note text.
 
 ````markdown
 ```knapsack
@@ -111,17 +104,13 @@ fields:
 ```
 ````
 
-#### Notes from a folder
+`note` and `notes` suggest note names from the vault. A folder after the type limits suggestions to that folder and its subfolders, as in `author: note People`.
 
-`note` and `notes` suggest every note in the vault. Name a folder after the type to offer only its notes: `author: note People`.
+## Create notes from a query
 
-#### Required fields
+Enable [VaultQuery](https://community.obsidian.md/plugins/vaultquery) 1.5.0 or later. Each row needs a `title` or `name` for the file name. Non-null column values override `data` defaults.
 
-End a field's name with `*` to require it: `title*: text`. A form with an empty required field cannot be copied or made into a note.
-
-### Notes from a query
-
-With the [VaultQuery](https://community.obsidian.md/plugins/vaultquery) plugin, `query` runs a SQL query and applies the template to each row. A row's columns are the template's variables, over any values in `data`.
+The `recipes.ingredients` column must contain a JSON array of ingredient and quantity pairs, such as `[["Unsalted butter", "1/2 cup"], ["Gochujang", "1 tablespoon"]]`.
 
 ````markdown
 ```knapsack
@@ -132,71 +121,73 @@ fields:
   ingredients: json
   instructions: list
 query: |
-  SELECT r.name AS title, r.author, r.servings,
-    (SELECT json_group_array(json_array(i.name, i.quantity)) FROM ingredients i WHERE i.recipe = r.name) AS ingredients,
-    r.steps AS instructions
-  FROM recipes r
+  SELECT name AS title, author, servings,
+    ingredients, steps AS instructions
+  FROM recipes
 ```
 ````
 
-The block lists the rows by note name, each marked as ready, already existing, or having a problem. Select a row to preview its note, or move through the list with the arrow keys. The buttons above the list show only the rows of one kind.
+Batch creation includes all ready rows, even when a filter hides some of them. Rows with duplicate file names, missing required values or template errors are skipped.
 
-**Create note** makes the note for the selected row and opens it. The other button makes every note that is ready.
+![The preview shows Plum cake. The batch creates three notes and skips the existing Ginger snaps note.](images/query.svg)
 
-A note is named after the row's `title` or `name` column. A row is not made into a note when it has neither, when it shares its name with another row, when a required column is empty, or when the template reports an error.
+### Existing notes
 
-The query runs when the block is drawn. Reopen the note to run it again. `{this.*}` placeholders refer to the note holding the block.
+`existingFile: skip` leaves existing notes unchanged. **`existingFile: overwrite` replaces the entire contents of matching notes** for both individual and batch writes.
 
-#### Column types
+### Query fields
 
-A query returns text and numbers. `fields` gives the type of a column, and a name ending in `*` requires a value in every row. With a query, `fields` draws no inputs.
+With `query`, `fields` converts column values without displaying a form. An asterisk requires a value in each row.
 
-| Field type | A column's value becomes                                                                 |
-| ---------- | ---------------------------------------------------------------------------------------- |
-| `list`     | The items of a JSON array, or the lines of other text. An empty column is an empty list  |
-| `notes`    | As `list`, with commas also separating items                                             |
-| `json`     | The JSON value: a list of lists for a table, or named values                             |
-| `number`   | A number                                                                                 |
-| `checkbox` | True for `1`, `true` or `yes`                                                            |
+| Field type | Accepted values                                                    |
+| ---------- | ------------------------------------------------------------------ |
+| `list`     | A JSON array or one item per line. Empty text gives an empty list. |
+| `notes`    | The same formats as `list`, plus comma-separated names             |
+| `json`     | JSON text for a table or named values                              |
+| `number`   | A number or numeric text                                           |
+| `checkbox` | `1`, `true` or `yes` for a checked value                           |
 
-A list property in VaultQuery's `notes_with_properties` is already a JSON array. `json_group_array()` builds one from joined rows; add `FILTER (WHERE item.name IS NOT NULL)` to it under a `LEFT JOIN`, which otherwise gives a list holding one empty item.
+## Block settings
 
-#### Notes that already exist
+| Setting        | Description                                                                                                | Examples                                   |
+| -------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `template`     | Vault path or wikilink to the Knap file                                                                    | `Templates/Recipe.knap`                    |
+| `data`         | Template variables and field defaults, entered directly or read from a note's properties                   | `{servings: 8}`, `"[[Lemon bars]]"`        |
+| `render`       | Format the preview as Markdown. Copying and saving always use the source.                                  | **`false`**, `true`                        |
+| `preview`      | Show the generated Markdown                                                                                | **`true`**, `false`                        |
+| `fields`       | Input types for a form or column types for a query                                                         | `{author: text}`                           |
+| `outputFolder` | Destination for new notes. Knapsack creates missing folders and enables note creation even without fields. | `Recipes`                                  |
+| `query`        | SQL statement that returns one row per note                                                                | [Recipe query](#create-notes-from-a-query) |
+| `existingFile` | [Handling of matching files in query results](#existing-notes)                                             | **`skip`**, `overwrite`                    |
 
-A row whose note is already in the output folder is skipped, so the buttons are safe to press again after new rows appear. `existingFile: overwrite` replaces the content of those notes, from either button.
+## Styling
 
-### Styling
-
-| Selector                               | Part                                                                            |
-| -------------------------------------- | ------------------------------------------------------------------------------- |
-| `.knapsack-block`                      | The whole block                                                                 |
-| `.knapsack-form`                       | The inputs and buttons                                                          |
-| `.knapsack-field`                      | One field's row, with `data-field` (its name), `data-type`, and `data-required` |
-| `.knapsack-missing`                    | A required field left empty                                                     |
-| `.knapsack-actions`                    | The row of buttons                                                              |
-| `.knapsack-preview`                    | The generated Markdown and any messages                                         |
-| `.knapsack-error`, `.knapsack-warning` | Message blocks                                                                  |
-| `.knapsack-query`                      | A block with a `query`                                                          |
+| Selector                               | Part                                                                                           |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `.knapsack-block`                      | The whole block                                                                                |
+| `.knapsack-form`                       | The inputs and buttons                                                                         |
+| `.knapsack-field`                      | One field's row, with `data-field` (its name), `data-type`, and `data-required`                |
+| `.knapsack-missing`                    | A required field left empty                                                                    |
+| `.knapsack-actions`                    | The row of buttons                                                                             |
+| `.knapsack-preview`                    | The generated Markdown and any messages                                                        |
+| `.knapsack-error`, `.knapsack-warning` | Message blocks                                                                                 |
+| `.knapsack-query`                      | A block with a `query`                                                                         |
 | `.knapsack-query-filters`              | The buttons that choose which rows are listed; each `.knapsack-query-filter` has `data-status` |
-| `.knapsack-query-list`                 | The list of rows; each `.knapsack-query-row` has `data-status`                  |
-| `.knapsack-query-current`              | The selected row's note path and the copy button |
-| `.knapsack-query-actions`              | The create buttons                                                              |
-
+| `.knapsack-query-list`                 | The list of rows; each `.knapsack-query-row` has `data-status`                                 |
+| `.knapsack-query-current`              | The selected note path, copy button and refresh button                                         |
+| `.knapsack-query-actions`              | The create buttons                                                                             |
 
 ## Network requests
 
-None.
-
-## Background tasks
-
-None.
+Knapsack makes no network requests.
 
 ## Dependencies
 
-| Library                                                 | Purpose                                         |
-| ------------------------------------------------------- | ----------------------------------------------- |
-| [knap](https://github.com/obsidianmd/knap)              | Template rendering and syntax highlighting      |
-| [monkey-around](https://github.com/pjeby/monkey-around) | Opening `.knap.md` files in the template editor |
-| [vaultquery](https://github.com/bobstanton/vaultquery)  | Finding the VaultQuery plugin for the `query` setting |
+| Library                                                                | Purpose                                                  |
+| ---------------------------------------------------------------------- | -------------------------------------------------------- |
+| [knap](https://github.com/obsidianmd/knap)                             | Template rendering and syntax highlighting               |
+| [monkey-around](https://github.com/pjeby/monkey-around)                | Opening `.knap.md` files in the template editor          |
+| [obsidian-file-view](https://github.com/bobstanton/obsidian-file-view) | Template editor panes                                    |
+| [vaultquery](https://github.com/bobstanton/vaultquery)                 | SQL queries, live results, highlighting and autocomplete |
 
-The suggestions and delimiter pairing in `src/vendor` are copied from the [Knap playground](https://github.com/obsidianmd/knap/tree/main/website/src/lib).
+Template suggestions and delimiter pairing come from the [Knap playground](https://github.com/obsidianmd/knap/tree/main/website/src/lib).

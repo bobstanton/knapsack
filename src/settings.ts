@@ -18,8 +18,6 @@ export const FIELD_KINDS = {
 
 export const CHOICE_KIND: KindDescription & { label: string } = { label: "[first, second]", detail: "One of the listed choices", info: "A dropdown. The first choice starts selected." };
 
-type Kind = keyof typeof FIELD_KINDS;
-
 export type Field = { name: string; required: boolean } & (
   | { kind: "choice"; choices: [string, ...string[]] }
   | { kind: "checkbox" }
@@ -82,7 +80,7 @@ function parseField(label: string, declared: unknown): Field {
   if (kind === "text" || kind === "list") return { ...base, kind, property: argument || name };
   if (kind === "note" || kind === "notes") return { ...base, kind, folder: argument };
 
-  throw new Error(`Unknown type "${String(declared)}" for field "${name}". Use ${(Object.keys(FIELD_KINDS) as Kind[]).join(", ")}, or a list of choices.`);
+  throw new Error(`Unknown type "${String(declared)}" for field "${name}". Use ${Object.keys(FIELD_KINDS).join(", ")}, or a list of choices.`);
 }
 
 function parseData(value: unknown): Data {

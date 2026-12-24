@@ -35,13 +35,6 @@
 
 .knapsack-validation { padding: var(--size-4-2) var(--size-4-4); color: var(--text-error); white-space: pre-wrap; }
 
-.workspace-leaf-content .view-content.knapsack-editor { padding: 0; }
-.knapsack-editor .cm-editor { height: 100%; }
-.knapsack-editor .cm-editor.cm-focused { outline: none; }
-.knapsack-editor .cm-scroller { font-family: var(--font-monospace); font-size: var(--code-size); line-height: var(--line-height-normal); }
-.knapsack-editor .cm-content { padding: var(--size-4-4); caret-color: var(--text-normal); }
-.knapsack-editor .cm-panels-bottom { margin-bottom: var(--view-bottom-spacing, 0); }
-.knapsack-editor .cm-panels { border-top: 1px solid var(--background-modifier-border); background-color: var(--background-primary); color: var(--text-normal); }
 .knapsack-editor .cm-tooltip { border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background-color: var(--background-secondary); color: var(--text-normal); }
 .knapsack-editor .cm-tooltip-autocomplete ul li[aria-selected] { background-color: var(--background-modifier-hover); color: var(--text-normal); }
 .knapsack-editor .cm-completionDetail { color: var(--text-muted); }

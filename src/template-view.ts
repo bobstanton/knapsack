@@ -1,8 +1,11 @@
 import { autocompletion, completionKeymap, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { Annotation, EditorState, Prec, RangeSetBuilder } from "@codemirror/state";
-import { EditorView, keymap, showPanel, type Decoration, type DecorationSet } from "@codemirror/view";
-import { TextFileView, type WorkspaceLeaf } from "obsidian";
+import { indentWithTab } from "@codemirror/commands";
+import { StreamLanguage, syntaxTree } from "@codemirror/language";
+import { Prec, type Extension, type Range } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, keymap, showPanel, tooltips } from "@codemirror/view";
+import type { WorkspaceLeaf } from "obsidian";
+import { SourceEditorView } from "obsidian-file-view";
+import { EditorPane, type AcceptsExtension } from "obsidian-file-view/pane";
 import { knapStreamParser } from "knap/codemirror";
 import { TEMPLATE_VIEW, tokenMark } from "./shared";
 
@@ -15,29 +18,31 @@ function loadTools(): Promise<void> {
   return loading ??= import("./editor").then(loaded => { tools = loaded; });
 }
 
-function highlight(state: EditorState): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>();
-  const parser = knapStreamParser.startState();
-  let from = 0;
+const knapLanguage = StreamLanguage.define(knapStreamParser);
 
-  for (const text of state.doc.iterLines()) {
-    const stream = { string: text, pos: 0 };
+function visibleTokens(view: EditorView) {
+  const tree = syntaxTree(view.state);
+  const marks: Range<Decoration>[] = [];
 
-    while (stream.pos < text.length) {
-      const start = stream.pos;
-      const token = knapStreamParser.token(stream, parser);
-
-      if (stream.pos === start) stream.pos++;
-      if (token) builder.add(from + start, from + stream.pos, tokenMark(token));
-    }
-
-    from += text.length + 1;
+  for (const { from, to } of view.visibleRanges) {
+    tree.iterate({ from, to, enter(node) {
+      if (!node.type.isTop && node.to > from && node.from < to) {
+        marks.push(tokenMark(node.name).range(Math.max(from, node.from), Math.min(to, node.to)));
+      }
+    } });
   }
 
-  return builder.finish();
+  return Decoration.set(marks);
 }
 
-const highlighting = EditorView.decorations.compute(["doc"], highlight);
+const highlighting = ViewPlugin.define(view => ({
+  decorations: visibleTokens(view),
+  update(update) {
+    if (update.viewportChanged || syntaxTree(update.state) !== syntaxTree(update.startState)) {
+      this.decorations = visibleTokens(update.view);
+    }
+  },
+}), { decorations: plugin => plugin.decorations });
 
 const pairing = EditorView.inputHandler.of((view, from, to, text, insert) => {
   if (!tools || view.composing || view.state.selection.ranges.length !== 1 || !insert().isUserEvent("input.type")) return false;
@@ -90,16 +95,11 @@ function completions(context: CompletionContext): CompletionResult | null {
   return tools?.complete(context.state.doc.toString(), context.pos) ?? null;
 }
 
-const fromDisk = Annotation.define<boolean>();
+export class TemplateView extends SourceEditorView {
+  protected readonly pane = new EditorPane(this, "knapsack-editor");
 
-export class TemplateView extends TextFileView {
-  // Built with the view: a file's contents can arrive before the view is opened, and must never be dropped.
-  private readonly editor: EditorView;
-
-  constructor(leaf: WorkspaceLeaf) {
+  constructor(leaf: WorkspaceLeaf, private readonly accepts: AcceptsExtension) {
     super(leaf);
-    this.contentEl.addClass("knapsack-editor");
-    this.editor = new EditorView({ parent: this.contentEl, state: this.editorState("") });
   }
 
   getViewType(): string {
@@ -107,50 +107,26 @@ export class TemplateView extends TextFileView {
   }
 
   canAcceptExtension(extension: string): boolean {
-    return extension === "knap" || extension === "md";
+    return extension.toLowerCase() === "md" || this.accepts(extension);
   }
 
   protected onOpen(): Promise<void> {
-    void loadTools().then(() => this.editor.dispatch({}));
+    void loadTools().then(() => this.editor?.dispatch({}));
 
     return Promise.resolve();
   }
 
-  protected onClose(): Promise<void> {
-    this.editor.destroy();
-
-    return Promise.resolve();
-  }
-
-  private editorState(doc: string): EditorState {
-    return EditorState.create({
-      doc,
-      extensions: [
-        history(),
-        EditorView.lineWrapping,
-        highlighting,
-        pairing,
-        emptyPairBackspace,
-        validationPanel,
-        autocompletion({ override: [completions] }),
-        keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
-        EditorView.updateListener.of(update => {
-          if (update.docChanged && !update.transactions.some(transaction => transaction.annotation(fromDisk))) this.requestSave();
-        }),
-      ],
-    });
-  }
-
-  getViewData(): string {
-    return this.editor.state.doc.toString();
-  }
-
-  setViewData(data: string, clear: boolean): void {
-    if (clear) this.editor.setState(this.editorState(data));
-    else if (data !== this.getViewData()) this.editor.dispatch({ changes: { from: 0, to: this.editor.state.doc.length, insert: data }, annotations: fromDisk.of(true) });
-  }
-
-  clear(): void {
-    this.editor.setState(this.editorState(""));
+  protected override editorExtensions(): Extension {
+    return [
+      EditorView.lineWrapping,
+      knapLanguage,
+      highlighting,
+      pairing,
+      emptyPairBackspace,
+      validationPanel,
+      tooltips({ tooltipSpace: view => view.scrollDOM.getBoundingClientRect() }),
+      autocompletion({ override: [completions] }),
+      keymap.of([...completionKeymap, indentWithTab]),
+    ];
   }
 }

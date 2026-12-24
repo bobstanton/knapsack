@@ -1,7 +1,8 @@
-import { MarkdownRenderChild, Notice, setIcon, type App, type TFile } from "obsidian";
+import { MarkdownRenderChild, Notice, setIcon, setTooltip, type App, type Events, type TFile } from "obsidian";
 import { findFile, isEmpty, noteIn, noteNameFrom, outputFolder, renderMarkdownPreview, renderMessages, renderTemplate, suppliedVariables, type Message, type OutputFolder, type Result } from "./notes";
 import type { Field, QuerySettings } from "./settings";
 import { messageOf, parseJson } from "./shared";
+import { VAULTQUERY_API_READY_EVENT, type QuerySubscription } from "vaultquery/api";
 import { readyVaultQuery } from "./vaultquery";
 
 type Status = "ready" | "exists" | "problem";
@@ -10,7 +11,7 @@ type Filter = "all" | Status;
 
 const STATUS_ICONS: Record<Status, string> = { ready: "check", exists: "file", problem: "alert-triangle" };
 const FILTER_LABELS: Record<Filter, string> = { all: "All", ready: "Ready", exists: "Existing", problem: "Problems" };
-const FILTERS = Object.keys(FILTER_LABELS) as Filter[];
+const FILTERS: Filter[] = ["all", "ready", "exists", "problem"];
 const ROW_HEIGHT = 32;
 const SPARE_ROWS = 4;
 const PAGE_ROWS = 10;
@@ -105,7 +106,10 @@ export class QueryBlock extends MarkdownRenderChild {
   private template?: TFile;
   private frame?: Frame;
   private observer?: ResizeObserver;
-  private loads = 0;
+  private subscription?: QuerySubscription;
+  private connection?: AbortController;
+  private reconnect = false;
+  private preview?: MarkdownRenderChild;
   private paints = 0;
   private busy = false;
 
@@ -121,54 +125,96 @@ export class QueryBlock extends MarkdownRenderChild {
   }
 
   onload(): void {
-    this.registerEvent(this.app.vault.on("modify", file => { if (file.path === this.template?.path) void this.runQuery(); }));
-    this.register(() => this.observer?.disconnect());
-    void this.runQuery();
+    const workspace: Events = this.app.workspace;
+    const data = this.settings.data;
+
+    this.registerEvent(workspace.on(VAULTQUERY_API_READY_EVENT, () => void this.connect()));
+    this.registerEvent(this.app.vault.on("modify", file => {
+      if (file === this.template) this.requestRefresh();
+    }));
+    if (data.from === "note") {
+      this.registerEvent(this.app.metadataCache.on("changed", file => {
+        if (file === findFile(this.app, this.sourcePath, data.reference)) this.requestRefresh();
+      }));
+    }
+    this.register(() => {
+      this.connection?.abort();
+      this.subscription?.dispose();
+      this.observer?.disconnect();
+      this.paints++;
+    });
+    void this.connect();
+  }
+
+  private requestRefresh(): void {
+    if (this.subscription) this.subscription.refresh();
+    else void this.connect();
+  }
+
+  private addRefreshButton(): void {
+    const button = this.currentEl.createEl("button", { cls: "clickable-icon", attr: { type: "button", "aria-label": "Refresh query" } });
+
+    setIcon(button, "refresh-cw");
+    setTooltip(button, "Refresh query");
+    button.addEventListener("click", () => this.requestRefresh());
   }
 
   private showMessage(draw: (el: HTMLElement) => void): void {
     this.paints++;
+    if (this.preview) this.removeChild(this.preview);
+    this.preview = undefined;
     this.frame = undefined;
     this.observer?.disconnect();
     this.rowsEl.hide();
     this.currentEl.empty();
+    this.addRefreshButton();
     this.previewEl.empty();
     draw(this.previewEl);
   }
 
-  private async runQuery(): Promise<void> {
-    const load = ++this.loads;
-
-    const say = (text: string): void => {
-      if (load === this.loads && this.rows.length === 0) this.showMessage(el => el.setText(text));
+  private async connect(): Promise<void> {
+    if (this.busy) {
+      this.reconnect = true;
+      return;
+    }
+    this.connection?.abort();
+    this.subscription?.dispose();
+    this.subscription = undefined;
+    const connection = this.connection = new AbortController();
+    const onError = (error: unknown) => {
+      if (connection.signal.aborted) return;
+      this.rows = [];
+      this.showMessage(el => renderMessages(el, "knapsack-error", "Query error", [messageOf(error)]));
     };
 
-    say("Waiting for VaultQuery…");
-
+    if (!this.rows.length) this.showMessage(el => el.setText("Waiting for VaultQuery..."));
     try {
-      const template = this.template = findFile(this.app, this.sourcePath, this.settings.template) ?? undefined;
-
-      if (!template) throw new Error(`Template not found: ${this.settings.template}`);
       const api = await readyVaultQuery(this.app);
 
-      say("Loading notes…");
-      const rows = await this.build(template, await api.query(this.settings.query, this.sourcePath));
+      if (connection.signal.aborted) return;
+      const onResults = async (records: Record<string, unknown>[], signal: AbortSignal) => {
+        const template = this.template = findFile(this.app, this.sourcePath, this.settings.template) ?? undefined;
 
-      if (load !== this.loads) return;
-      this.rows = rows;
+        if (!template) throw new Error(`Template not found: ${this.settings.template}`);
+        const rows = await this.build(template, records);
 
-      if (rows.length === 0) {
-        this.showMessage(el => el.setText("The query returned no rows."));
+        if (signal.aborted || connection.signal.aborted) return;
+        const selected = this.rows[this.index]?.name;
 
-        return;
-      }
+        this.rows = rows;
+        if (!rows.length) {
+          this.showMessage(el => el.setText("The query returned no rows."));
+          return;
+        }
+        this.frame ??= this.buildFrame();
+        const index = selected && rows[this.index]?.name !== selected ? rows.findIndex(row => row.name === selected) : -1;
 
-      this.frame = this.buildFrame();
-      this.show(this.index);
+        this.show(index < 0 ? this.index : index);
+      };
+
+      this.subscription = api.watchQuery(this.settings.query, { sourcePath: this.sourcePath, onResults, onError });
     } catch (error) {
-      if (load !== this.loads) return;
-      this.rows = [];
-      this.showMessage(el => renderMessages(el, "knapsack-error", "⚠️ Query error", [messageOf(error)]));
+      onError(error);
     }
   }
 
@@ -265,6 +311,7 @@ export class QueryBlock extends MarkdownRenderChild {
     const path = this.currentEl.createSpan({ cls: "knapsack-query-path" });
     const copy = this.currentEl.createEl("button", { text: "Copy", attr: { type: "button" } });
 
+    this.addRefreshButton();
     one.addEventListener("click", () => void this.create([this.rows[this.index]], true));
     all.addEventListener("click", () => void this.create([...this.rows], false));
     copy.addEventListener("click", () => {
@@ -406,7 +453,12 @@ export class QueryBlock extends MarkdownRenderChild {
 
     renderMessages(el, "knapsack-error", "⚠️ This row cannot be made into a note", row.problems.map(problem => this.message(problem)));
     renderMessages(el, "knapsack-error knapsack-warning", "Template warning", row.result.warnings);
-    if (this.settings.preview && row.result.output.trim()) await renderMarkdownPreview(this.app, this.sourcePath, el, this.settings, row.result.output, this);
+    if (this.preview) this.removeChild(this.preview);
+    this.preview = undefined;
+    if (this.settings.preview && row.result.output.trim()) {
+      this.preview = this.addChild(new MarkdownRenderChild(el));
+      await renderMarkdownPreview(this.app, this.sourcePath, el, this.settings, row.result.output, this.preview);
+    }
     if (paint === this.paints) this.previewEl.replaceChildren(el);
   }
 
@@ -425,6 +477,7 @@ export class QueryBlock extends MarkdownRenderChild {
   private async create(rows: Row[], open: boolean): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    this.subscription?.pause();
     this.refresh();
     const done: Record<Outcome, number> = { created: 0, overwritten: 0, existing: 0, problems: 0, failed: 0 };
     let written: TFile | undefined;
@@ -458,7 +511,13 @@ export class QueryBlock extends MarkdownRenderChild {
       new Notice(messageOf(error));
     } finally {
       this.busy = false;
-      this.show(this.index);
+      if (!this.connection?.signal.aborted) {
+        this.show(this.index);
+        if (this.reconnect) {
+          this.reconnect = false;
+          void this.connect();
+        } else this.subscription?.resume();
+      }
     }
 
     if (open && written) await this.app.workspace.getLeaf("tab").openFile(written);
